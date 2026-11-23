@@ -27,6 +27,25 @@ idle = load('idle_check', ROOT / 'tooling/check-idle.py')
 control = load('study_control', ROOT / 'files/study-control.py')
 
 
+class TwitterMcpTests(unittest.TestCase):
+    def test_submit_reads_documents_and_sends_data_not_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'tweets.json').write_text('[{"tweet": "private"}]')
+            (root / 'media.txt').write_text('https://pbs.twimg.com/media/example.jpg')
+            response = SimpleNamespace(returncode=0, stdout=b'{"state": "queued"}')
+            with patch.object(tools, 'DOCS', root), patch.object(tools.subprocess, 'run', return_value=response) as run:
+                self.assertEqual(tools.invoke('twitter_import', {'mode': 'dry-run', 'tweets_file': 'tweets.json',
+                                                                 'media_file': 'media.txt'}), {'state': 'queued'})
+                self.assertEqual(json.loads(run.call_args.kwargs['input']),
+                                 {'mode': 'dry-run', 'tweets': [{'tweet': 'private'}],
+                                  'media': 'https://pbs.twimg.com/media/example.jpg'})
+                self.assertEqual(run.call_args.args[0][-1], 'submit')
+                with self.assertRaisesRegex(ValueError, 'must be inside'):
+                    tools.invoke('twitter_import', {'mode': 'apply', 'tweets_file': '../outside.json'})
+                self.assertEqual(tools.invoke('twitter_import_status', {}), {'state': 'queued'})
+                self.assertEqual(run.call_args.args[0][-1], 'status')
+
 class ResumeControlTests(unittest.TestCase):
     def test_request_is_idempotent_and_claimed_only_once(self):
         with tempfile.TemporaryDirectory() as folder:

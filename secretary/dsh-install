@@ -64,12 +64,12 @@ install -m 644 "$DIR/tooling/codex-config.py" /opt/secretary/codex-config.py
 install -m 644 "$DIR/tooling/dsh-skills.py" /opt/secretary/dsh-skills.py
 install -m 644 "$SHARED/files/seed-web-settings" /opt/secretary/seed-web-settings.py
 install -m 644 "$SHARED/files/web-defaults.yml" /opt/secretary/web-defaults.yml
-install -m 644 "$DIR/files/dsh-secretary.yml" /opt/secretary/dsh-secretary.yml
+install -m 644 "$DIR/files/dsh-secretary.yml" "$DIR/tooling/dsh-mcp-config.py" /opt/secretary/
 as_secretary /opt/nanomuse/current/.venv/bin/python /opt/secretary/codex-config.py
 as_secretary python3 /opt/secretary/dsh-skills.py /home/secretary/.nanomuse/skills /home/secretary/.agents/skills Codex
 # The common seeder preserves existing blocks verbatim, including !!js and secrets.
 as_secretary python3 /opt/secretary/seed-web-settings.py /opt/secretary/web-defaults.yml /home/secretary/.dsh/profiles/web/cordis.patch.yml
-as_secretary python3 /opt/secretary/seed-web-settings.py /opt/secretary/dsh-secretary.yml /home/secretary/.dsh/profiles/web/cordis.patch.yml
+as_secretary /usr/bin/python3 /opt/secretary/dsh-mcp-config.py /opt/secretary/dsh-secretary.yml /home/secretary/.dsh/profiles/web/cordis.patch.yml
 [ -e /home/secretary/.dsh/AGENTS.md ] || install -m 600 -o secretary -g secretary "$DIR/files/DSH_AGENTS.md" /home/secretary/.dsh/AGENTS.md
 as_secretary python3 /opt/secretary/dsh-skills.py /home/secretary/.nanomuse/skills /home/secretary/.dsh/skills
 touch /home/secretary/.dsh/web.log

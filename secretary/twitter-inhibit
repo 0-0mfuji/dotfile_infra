@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # An Incus container cannot hold the host's sleep inhibitor itself.
-if incus exec secretary-dev -- systemctl is-active --quiet secretary-twitter-import.service 2>/dev/null; then
+if incus exec secretary-dev -- systemctl is-active --quiet secretary-twitter-import.service secretary-twitter-import-mcp.service ||
+   [[ "$(incus exec secretary-dev -- systemctl show -p ActiveState --value secretary-twitter-import-mcp.service)" == activating ]]; then
   exec systemd-inhibit --what=sleep --mode=block --who=twitter-import \
     --why='Importing Twitter bookmarks and media' \
-    bash -c 'while incus exec secretary-dev -- systemctl is-active --quiet secretary-twitter-import.service 2>/dev/null; do sleep 30; done'
+    bash -c '
+      while incus exec secretary-dev -- systemctl is-active --quiet secretary-twitter-import.service secretary-twitter-import-mcp.service ||
+            [[ "$(incus exec secretary-dev -- systemctl show -p ActiveState --value secretary-twitter-import-mcp.service)" == activating ]]; do
+        sleep 30
+      done'
 fi

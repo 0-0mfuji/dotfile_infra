@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,49 @@ def gateway_request(method, path, data=None):
         raise ValueError('Karakeep gateway: ' + redact(str(message))[:1000]) from None
     except Exception as error:
         raise ValueError('Karakeep gateway request failed: ' + type(error).__name__) from None
+
+
+def twitter_input(name):
+    if not isinstance(name, str) or not name or Path(name).is_absolute():
+        raise ValueError('Use a path relative to the secretary documents directory')
+    path = within(DOCS, name, existing=True)
+    limit = 32 * 1024 * 1024
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError('Twitter import inputs must be regular files')
+        raw = source.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('Twitter import input exceeds 32 MiB')
+    return raw.decode('utf-8')
+
+
+def twitter_import(mode=None, tweets_file=None, media_file=None):
+    command = ['/usr/bin/sudo', '-n', '-u', 'secretary-karakeep', '/usr/bin/python3', '-I',
+               '/opt/secretary/twitter-import-request.py']
+    payload = None
+    if mode is None:
+        command.append('status')
+    else:
+        if mode not in ('dry-run', 'apply') or (media_file is not None and tweets_file is None):
+            raise ValueError('Specify dry-run or apply, and provide tweets_file if using media_file')
+        request = {'mode': mode}
+        if tweets_file is not None:
+            try:
+                request['tweets'] = json.loads(twitter_input(tweets_file))
+            except (UnicodeError, json.JSONDecodeError, RecursionError):
+                raise ValueError('Tweets export must be valid UTF-8 JSON') from None
+            if not isinstance(request['tweets'], list):
+                raise ValueError('Tweets export must be a JSON array')
+            request['media'] = twitter_input(media_file) if media_file is not None else ''
+        payload = json.dumps(request, ensure_ascii=False).encode('utf-8')
+        if len(payload) > 64 * 1024 * 1024:
+            raise ValueError('Import request exceeds 64 MiB')
+        command.append('submit')
+    result = subprocess.run(command, input=payload, capture_output=True, timeout=30)
+    if result.returncode:
+        raise ValueError(result.stderr.decode('utf-8', errors='replace').strip()[:500]
+                         or 'Twitter import bridge is unavailable')
+    return json.loads(result.stdout)
 
 
 def child_env(credentials=True):
@@ -808,6 +852,9 @@ def specs():
         ('run', '固定版Karakeep-toolをジョブとして実行。外部変更や上書きの対象を確認して使う。', {'path': string, 'args': args}, ['path']),
         ('job_status', 'ジョブ状態とログを確認。完了待ちはwait_seconds=45で行い、shellのsleepは使わない。最長45秒で状態を返す。',
          {'job_id': string, 'wait_seconds': {'type': 'integer', 'minimum': 0, 'maximum': 45}}, ['job_id']),
+        ('twitter_import', 'TwitterブックマークをKarakeepへ取り込む非同期ジョブ。まずdry-runで件数を確認し、利用者が書き込みを依頼した場合にapply。入力は書類の相対パス（JSON配列・任意のメディアURL一覧）。ファイルを省略すると管理者配置済み入力を使う。結果はtwitter_import_statusで確認。',
+         {'mode': {'type': 'string', 'enum': ['dry-run', 'apply']}, 'tweets_file': string, 'media_file': string}, ['mode']),
+        ('twitter_import_status', '最近のTwitterブックマーク取り込み要求の状態と件数を確認。', {}, []),
         ('karakeep_read', 'Karakeep CLIの固定された読み取り操作。認証情報はサービスが渡す。', {'args': args}, ['args']),
         ('karakeep_create', 'KarakeepへURLまたはノートを1件登録。既存記事は変更・削除しない。',
          {'url': string, 'note': string}, []),
@@ -858,6 +905,12 @@ def invoke(name, args):
         return export_epub(args['path'], args.get('source', 'repository'))
     if name == 'narou_status':
         return narou_status()
+    if name == 'twitter_import':
+        if args['mode'] not in ('dry-run', 'apply'):
+            raise ValueError('Specify dry-run or apply')
+        return twitter_import(args['mode'], args.get('tweets_file'), args.get('media_file'))
+    if name == 'twitter_import_status':
+        return twitter_import()
     if name == 'karakeep_write':
         raise ValueError('karakeep_write is retired; use create/tags or an operator-confirmed plan')
     if name == 'karakeep_create':

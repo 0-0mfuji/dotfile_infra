@@ -18,13 +18,29 @@ import urllib.request
 import uuid
 
 ROOT = Path('/var/lib/secretary-karakeep/twitter-import')
+CONFIG = Path('/etc/secretary-karakeep.json')
 UPSTREAM = Path('/opt/secretary/twitter-bookmark-tool')
 sys.path.insert(0, str(UPSTREAM))
 import common
 import register_tweets
-import upload_media
 # The upstream scripts disable certificate verification globally. Restore it.
 ssl._create_default_https_context = ssl.create_default_context
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def download_photo(url, path):
+    opener = urllib.request.build_opener(NoRedirect())
+    limit = 32 * 1024 * 1024
+    with opener.open(url, timeout=90) as source, path.open('wb') as output:
+        while chunk := source.read(1024 * 1024):
+            limit -= len(chunk)
+            if limit < 0:
+                raise ValueError('Twitter photo exceeds 32 MiB')
+            output.write(chunk)
+
 
 class Ambiguous(Exception):
     pass
@@ -114,7 +130,7 @@ def snapshot_index(bookmarks):
 
 def create_link(client, ledger, item, ids, urls):
     parsed = urllib.parse.urlsplit(item['url'])
-    if parsed.scheme != 'https' or parsed.hostname not in ('twitter.com', 'x.com', 't.co'):
+    if parsed.scheme != 'https' or parsed.netloc.lower() not in ('twitter.com', 'x.com', 't.co'):
         raise ValueError('Invalid bookmark source')
     match = re.search(r'/status/(\d+)', item['url'])
     ident = match.group(1) if match else None
@@ -157,11 +173,11 @@ def create_media(client, ledger, entry, files, markers, old_done, tmpdir):
     if state == 'unavailable': return False
     if state not in ('asset', 'created'):
         u = urllib.parse.urlsplit(entry['url'])
-        if u.scheme != 'https' or u.hostname != 'pbs.twimg.com' or Path(name).name != name:
+        if u.scheme != 'https' or u.netloc.lower() != 'pbs.twimg.com' or Path(name).name != name or name in ('', '.', '..'):
             raise ValueError('Invalid media source')
         path = tmpdir / name
         try:
-            try: upload_media.download_media(entry['url'], str(path))
+            try: download_photo(entry['url'], path)
             except urllib.error.HTTPError as e:
                 if e.code in (403, 404, 410):
                     ledger.put(key, 'unavailable', {'http': e.code}); return False
@@ -180,14 +196,14 @@ def create_media(client, ledger, entry, files, markers, old_done, tmpdir):
     return True
 
 
-def main():
+def main(input_dir=None, *, dry_run=False, canary=False, wait=False):
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (ROOT / 'lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        client = Client(json.loads(Path('/etc/secretary-karakeep.json').read_text()))
-        ledger = Ledger(ROOT / 'receipts.sqlite3')
-        tweets = json.loads((ROOT / 'input/twitter.json').read_text())
-        all_media = common.parse_media_urls_txt(str(ROOT / 'input/media-urls.txt'))
+        fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        input_dir = ROOT / 'input' if input_dir is None else input_dir
+        client = Client(json.loads(CONFIG.read_text()))
+        tweets = json.loads((input_dir / 'twitter.json').read_text())
+        all_media = common.parse_media_urls_txt(str(input_dir / 'media-urls.txt'))
         media = [entry for entry in all_media if entry['media_type'] == 'photo' and entry['ext'].lower() in ('jpg', 'jpeg', 'png', 'gif')]
         old_file = ROOT / 'prior-upload-progress.json'
         old = json.loads(old_file.read_text()) if old_file.exists() else {}
@@ -199,14 +215,20 @@ def main():
         print('Input:', len(tweets), 'tweets;', len(media), 'photos;', len(all_media) - len(media), 'video or other media skipped; candidate links:', len(items), flush=True)
         pending_media = [entry for entry in media if entry['filename'] not in files | old_done]
         print('Photos pending:', len(pending_media), '; existing or prior completed:', len(media) - len(pending_media), flush=True)
-        if '--dry-run' in sys.argv: return
-        canary = '--canary' in sys.argv or '--canary-image' in sys.argv
+        summary = {'tweets': len(tweets), 'candidate_links': len(items), 'candidate_photos': len(pending_media),
+                   'skipped_media': len(all_media) - len(media)}
+        if dry_run:
+            return summary
+        ledger = Ledger(ROOT / 'receipts.sqlite3')
+        created_links = created_photos = 0
         if canary:
             items = []
         for i, item in enumerate(items, 1):
             created = create_link(client, ledger, item, ids, urls)
             if i % 100 == 0: print('Links processed:', i, '/', len(items), flush=True)
-            if created: time.sleep(.2)
+            if created:
+                created_links += 1
+                time.sleep(.2)
         with tempfile.TemporaryDirectory(prefix='twitter-', dir=ROOT) as temp:
             for i, entry in enumerate(media, 1):
                 try:
@@ -224,6 +246,7 @@ def main():
                     ledger.put(key, 'failed' if attempts >= 3 else 'retry', receipt)
                     print('Media error:', type(error).__name__, 'attempt', attempts, flush=True)
                     continue
+                created_photos += int(created)
                 if canary and created:
                     print('Canary created and recorded: photo', flush=True)
                     break
@@ -233,9 +256,11 @@ def main():
         print('Import finished; receipts:', counts, flush=True)
         if counts.get('retry'): raise RuntimeError('Some media need retry')
         if counts.get('failed'): raise Ambiguous('Some media failed repeatedly and need review')
+        return dict(summary, created_links=created_links, created_photos=created_photos, ledger_counts=counts)
 
 if __name__ == '__main__':
-    try: main()
+    try:
+        main(dry_run='--dry-run' in sys.argv, canary=any(arg in sys.argv for arg in ('--canary', '--canary-image')))
     except Ambiguous as e:
         print('REVIEW REQUIRED:', e, file=sys.stderr, flush=True); sys.exit(78)
     except Exception as e:

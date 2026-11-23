@@ -84,6 +84,23 @@ executables; this deployment does not alter the host suspend configuration.
 
 ### Twitter bookmark import
 
+To add the import tools to an existing DSH installation, run
+`./secretary/twitter-deploy --mcp-only` on the development host after pulling
+this repository. Open a new `dev secretary dsh` session. Use
+`mcp__secretary_tools__twitter_import` with `mode: "dry-run"` first and
+check `mcp__secretary_tools__twitter_import_status` until the matching request
+ID finishes. Use `mode: "apply"` when ready to save to Karakeep.
+A completed dry-run reports candidate counts based on that run's snapshot.
+
+For a new export, put the existing importer format (`twitter.json` JSON array
+and optional `media-urls.txt`) under `/srv/secretary/documents` and pass their
+relative paths as `tweets_file` and `media_file`. Pass the same paths to
+`apply`. An omitted `media_file` imports links only when `tweets_file` is
+supplied. Omit both paths to use the existing operator-staged inputs. Only
+one MCP request is accepted at a time. Check the latest request state and
+counts through MCP or the service log inside the container with
+`journalctl -u secretary-twitter-import-mcp.service`.
+
 `./secretary/twitter-deploy --dry-run` installs the pinned
 `TwitterBookmark_to_karakeep` source and checks the complete Karakeep snapshot
 without creating bookmarks. After checking the counts, run
