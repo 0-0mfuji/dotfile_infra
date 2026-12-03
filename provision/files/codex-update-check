@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+current="$(/usr/local/bin/codex --version)"
+current="${current#codex-cli }"
+latest="$(/usr/bin/curl -fsS --max-time 8 https://registry.npmjs.org/@openai%2fcodex/latest |
+  /usr/bin/python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$'
+[[ "$current" =~ $version_pattern && "$latest" =~ $version_pattern ]]
+if /usr/bin/dpkg --compare-versions "${current/-/\~}" lt "${latest/-/\~}"; then
+  printf 'Codex CLI: %s → %s の更新が利用可能です。\n' "$current" "$latest" |
+    /usr/bin/tee "$RUNTIME_DIRECTORY/notice"
+fi

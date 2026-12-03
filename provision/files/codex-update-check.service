@@ -1,0 +1,16 @@
+[Unit]
+Description=Check for a new Codex CLI version
+Wants=network-online.target
+After=network-online.target
+ConditionPathIsExecutable=/usr/local/bin/codex
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+RuntimeDirectory=codex-update-check
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/codex-update-check
+TimeoutStartSec=15s
+
+[Install]
+WantedBy=multi-user.target

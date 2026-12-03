@@ -22,6 +22,7 @@ fi
 if [ ! -x /usr/local/bin/codex ]; then
   /usr/local/bin/npm install --global @openai/codex@latest
 fi
+bash "$SHARED/install-codex-update-check"
 install -d -m 700 -o secretary -g secretary /home/secretary/.codex /home/secretary/.agents /home/secretary/.agents/skills
 install -m 755 "$DIR/files/secretary-codex" /usr/local/bin/secretary-codex
 [ -e /home/secretary/.codex/AGENTS.md ] || install -m 600 -o secretary -g secretary "$SHARED/files/AGENTS.md" /home/secretary/.codex/AGENTS.md

@@ -680,6 +680,7 @@ install_gh
 install_jj
 configure_vcs
 install_agent_clis
+sudo bash "$DIR/install-codex-update-check"
 install_sandbox
 bash "$DIR/gpu-sandbox"
 install_instruction_files

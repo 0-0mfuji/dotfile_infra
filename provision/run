@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # サーバー上で実行する。指定したコンテナ (省略時は稼働中の全 *-dev) にプロビジョニングを流す。
-# Usage: provision/run [--update | --gpu-sandbox] [instance ...]
+# Usage: provision/run [--update | --gpu-sandbox | --codex-update-check] [instance ...]
 #   --gpu-sandbox は Harness の GPU runner のみ更新 (稼働中の Web UI は設定変更時に再起動)。
 #   --update  Claude Code / Codex / claude-agent-acp / codex-acp を最新版にする (付けなければ、入っている版のまま)
 set -euo pipefail
@@ -9,6 +9,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 gpu_sandbox=0
 if [ "${1:-}" = --gpu-sandbox ]; then gpu_sandbox=1; shift; fi
+codex_update_check=0
+if [ "${1:-}" = --codex-update-check ]; then codex_update_check=1; shift; fi
 
 update=0
 if [ "${1:-}" = "--update" ]; then update=1; shift; fi
@@ -33,6 +35,17 @@ mobile_port() {  # $1=instance -> ポート (無ければ空)
 
 for i in "${instances[@]}"; do
   echo "==> $i"
+  if [ "$codex_update_check" = 1 ]; then
+    (
+      staging="$(incus exec "$i" -- mktemp -d /tmp/codex-update-check.XXXXXXXX)"
+      trap 'incus exec "$i" -- rm -rf "$staging"' EXIT
+      incus exec "$i" -- mkdir "$staging/files"
+      incus file push "$DIR/install-codex-update-check" "$i$staging/"
+      incus file push "$DIR/files/codex-update-check" "$DIR/files/codex-update-check.service" "$i$staging/files/"
+      incus exec "$i" -- bash "$staging/install-codex-update-check"
+    )
+    continue
+  fi
   if [ "$i" = secretary-dev ]; then
     if [ "$gpu_sandbox" = 1 ]; then
       staging="$(incus exec "$i" -- mktemp -d /tmp/secretary-gpu.XXXXXXXX)"
